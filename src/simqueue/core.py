@@ -337,12 +337,22 @@ class Queue:
         self.save({"event": "requested", "request_id": rid})
         return r, token
 
-    def public(self, r):
+    def queued_requests(self):
+        queued = [r for r in self.state["requests"].values() if r["state"] == "queued"]
+        queued.sort(key=lambda r: r["sequence"])
+        return queued
+
+    def public(self, r, *, queue_positions=None):
         d = self.state["devices"].get(r["device_id"], {})
         device_set = str(self.backend.device_root) if hasattr(self.backend, "device_root") else None
         held = r["state"] == "granted" and r["expires"] <= self.clock()
-        queued = [q for q in self.state["requests"].values() if q["state"] == "queued"]
-        queued.sort(key=lambda q: q["sequence"])
+        if queue_positions is None:
+            queued = self.queued_requests()
+            queue_position = next(
+                (i + 1 for i, q in enumerate(queued) if q["id"] == r["id"]), None
+            )
+        else:
+            queue_position = queue_positions.get(r["id"])
         return {
             "request_id": r["id"],
             "state": "stale-held" if held else r["state"],
@@ -359,9 +369,7 @@ class Queue:
             "operation": self.public_operation(d),
             "boot_error": d.get("boot_error"),
             **({"run_id": r["run_id"]} if "run_id" in r else {}),
-            "queue_position": next(
-                (i + 1 for i, q in enumerate(queued) if q["id"] == r["id"]), None
-            ),
+            "queue_position": queue_position,
         }
 
     def public_operation(self, device):
@@ -491,11 +499,7 @@ class Queue:
             d["state"] == "creating" for d in self.state["devices"].values()
         ):
             return
-        queued = sorted(
-            (r for r in self.state["requests"].values() if r["state"] == "queued"),
-            key=lambda r: r["sequence"],
-        )
-        for r in queued:
+        for r in self.queued_requests():
             if (
                 sum(d["state"] != "deleted" for d in self.state["devices"].values())
                 >= self.state["capacity"]
@@ -890,9 +894,15 @@ class Queue:
                         if d.get("attention") and d["state"] != "deleted"
                     ],
                 }
+            queue_positions = {
+                r["id"]: position for position, r in enumerate(self.queued_requests(), 1)
+            }
             return {
                 **summary,
-                "requests": [self.public(r) for r in self.state["requests"].values()],
+                "requests": [
+                    self.public(r, queue_positions=queue_positions)
+                    for r in self.state["requests"].values()
+                ],
                 "devices": [
                     {
                         **{k: v for k, v in d.items() if k not in ("share_hash", "operation")},
