@@ -112,6 +112,26 @@ def test_fifo_shared_last_holder_and_boot(setup):
     assert not b.items
 
 
+def test_history_queue_positions_match_individual_status(setup):
+    q, _, _, _ = setup
+    granted = acquire(q)["request_id"]
+    first = acquire(q)
+    second = acquire(q)["request_id"]
+
+    requests = {r["request_id"]: r for r in q.status()["requests"]}
+    assert {rid: r["queue_position"] for rid, r in requests.items()} == {
+        granted: None,
+        first["request_id"]: 1,
+        second: 2,
+    }
+    assert all(r == q.request_status(rid) for rid, r in requests.items())
+
+    q.release(first["lease_token"])
+    requests = {r["request_id"]: r for r in q.status()["requests"]}
+    assert requests[first["request_id"]]["queue_position"] is None
+    assert requests[second]["queue_position"] == 1
+
+
 def test_capabilities_redacted_cancel_idempotent(setup):
     q, b, _, _ = setup
     a = acquire(q, share=True)
