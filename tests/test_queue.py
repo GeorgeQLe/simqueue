@@ -132,6 +132,39 @@ def test_history_queue_positions_match_individual_status(setup):
     assert requests[second]["queue_position"] == 1
 
 
+def test_compact_queue_positions_with_mixed_states_and_truncation(setup):
+    q, b, _, _ = setup
+    q.capacity = 2
+    released = acquire(q)
+    q.release(released["lease_token"])
+    granted = acquire(q)
+
+    def uncertain(*args):
+        raise Attention("No known outcome")
+
+    b.create = uncertain
+    creating = acquire(q)
+    queued = [acquire(q) for _ in range(22)]
+
+    status = q.status(compact=True)
+    assert status["active_count"] == 24
+    assert status["queued_count"] == 22
+    rows = status["requests"]
+    assert [row["request_id"] for row in rows] == [
+        r["request_id"] for r in [granted, creating, *queued[:18]]
+    ]
+    assert [row["state"] for row in rows] == ["granted", "creating"] + ["queued"] * 18
+    assert [row.get("queue_position") for row in rows] == [None, None, *range(1, 19)]
+    assert q.request_status(queued[-1]["request_id"])["queue_position"] == 22
+    assert q.request_status(released["request_id"])["state"] == "released"
+
+    q.release(queued[0]["lease_token"])
+    status = q.status(compact=True)
+    assert status["queued_count"] == 21
+    assert status["requests"][2]["request_id"] == queued[1]["request_id"]
+    assert status["requests"][2]["queue_position"] == 1
+
+
 def test_capabilities_redacted_cancel_idempotent(setup):
     q, b, _, _ = setup
     a = acquire(q, share=True)
