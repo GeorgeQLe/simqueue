@@ -871,16 +871,20 @@ class Queue:
                     ),
                     key=lambda r: r["sequence"],
                 )
+                queue_positions = {
+                    r["id"]: position
+                    for position, r in enumerate((r for r in active if r["state"] == "queued"), 1)
+                }
                 devices = self.state["devices"].values()
                 return {
                     **summary,
                     "active_count": len(active),
-                    "queued_count": sum(r["state"] == "queued" for r in active),
+                    "queued_count": len(queue_positions),
                     "requests": [
                         {
                             **{
                                 key: value
-                                for key, value in self.public(r).items()
+                                for key, value in self.public(r, queue_positions=queue_positions).items()
                                 if key not in {"device_set", "xcodebuild_args", "expires"}
                                 and value is not None
                             },
