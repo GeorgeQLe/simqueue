@@ -299,6 +299,30 @@ def test_prune_retains_active_and_unresolved_records(setup):
     assert not q.status()["devices"]
 
 
+def test_prune_retains_shared_history_until_all_holders_are_past_cutoff(setup):
+    q, b, _, now = setup
+    first = acquire(q, share=True, ttl=900)
+    joined = q.join(first["share_token"], "other", "test", ttl=1800)
+    q.release(first["lease_token"])
+    q.release(joined["lease_token"])
+    assert b.deleted == [first["uuid"]]
+
+    journal = q.root / "state.json"
+    saved = journal.read_bytes()
+    now[0] = joined["expires"] + 7 * 86400
+    retained = q.status()
+    assert {request["request_id"] for request in retained["requests"]} == {
+        first["request_id"], joined["request_id"]
+    }
+    assert len(retained["devices"]) == 1
+
+    now[0] += 1
+    pruned = q.status()
+    assert not pruned["requests"] and not pruned["devices"]
+    assert journal.read_bytes() == saved
+    assert b.deleted == [first["uuid"]]
+
+
 def test_shutdown_not_confirmed_never_deletes_booted_device(setup):
     q, b, _, _ = setup
     a = acquire(q)
