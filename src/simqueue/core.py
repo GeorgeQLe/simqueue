@@ -214,15 +214,15 @@ class Queue:
 
     def prune(self):
         cutoff = self.clock() - 7 * 86400
+        retained_device_ids = {
+            request["device_id"]
+            for request in self.state["requests"].values()
+            if not request["expires"] < cutoff
+        }
         removable = {
             did
             for did, d in self.state["devices"].items()
-            if d["state"] == "deleted"
-            and all(
-                r["expires"] < cutoff
-                for r in self.state["requests"].values()
-                if r["device_id"] == did
-            )
+            if d["state"] == "deleted" and did not in retained_device_ids
         }
         self.state["requests"] = {
             rid: r
