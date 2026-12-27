@@ -441,10 +441,19 @@ for long-running tasks. A lost acquire response may leave a protected request: i
 status rather than submitting repeated requests. There is no network listener or
 arbitrary shell-command tool.
 
+Run the local checks with the checkout and an existing, writable scratch
+directory on the verified external developer volume. Set `TMPDIR` to that
+directory's absolute path. Both `uv sync` and `uv build` use
+`$TMPDIR/simqueue-uv-cache`, overriding any inherited `UV_CACHE_DIR`. On macOS
+the script uses Python 3 to check the external APFS mount before either command.
+On other hosts verify the storage location yourself before running the command.
+
+The command installs the locked development dependencies, checks the source
+with Ruff, runs the fake-backend suite and builds a wheel in `dist/`. It leaves
+any existing test evidence alone.
+
 ```sh
-.venv/bin/python -m pytest -q \
-  --basetemp="$HOME/Developer/Scratch/simqueue-tests"
-.venv/bin/ruff check src tests scripts
+TMPDIR="$HOME/Developer/Scratch" sh scripts/check.sh
 ```
 
 `scripts/acceptance.py --output <unique-artifact-directory>` explicitly runs the real
