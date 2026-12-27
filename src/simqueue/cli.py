@@ -16,7 +16,11 @@ DEFAULT_STATE = Path.home() / "Library/Application Support/simqueue"
 def main():
     parser = argparse.ArgumentParser(description="Coordinate disposable Apple simulator leases")
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
-    parser.add_argument("--max-devices", type=int, help="Capacity for an isolated queue")
+    parser.add_argument(
+        "--max-devices",
+        type=int,
+        help="Isolated queue capacity (1-8). Defaults to 1 on the managed host and 2 elsewhere.",
+    )
     parser.add_argument(
         "command",
         choices=[
