@@ -19,6 +19,10 @@ from .resource_log import observe
 ROUTINE_RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
 
 
+class CoordinatorBusy(Attention):
+    """The coordinator lock timed out before the operation began."""
+
+
 class BootReadinessUncertain(Attention):
     """The bounded same-device recheck could not establish readiness."""
 
@@ -85,7 +89,9 @@ class Queue:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= end:
-                        raise Attention("Coordinator busy; retry with the original lease token")
+                        raise CoordinatorBusy(
+                            "Coordinator busy; retry with the original lease token"
+                        )
                     time.sleep(0.05)
             path = self.root / "state.json"
             if path.is_symlink():
@@ -348,9 +354,7 @@ class Queue:
         held = r["state"] == "granted" and r["expires"] <= self.clock()
         if queue_positions is None:
             queued = self.queued_requests()
-            queue_position = next(
-                (i + 1 for i, q in enumerate(queued) if q["id"] == r["id"]), None
-            )
+            queue_position = next((i + 1 for i, q in enumerate(queued) if q["id"] == r["id"]), None)
         else:
             queue_position = queue_positions.get(r["id"])
         return {
@@ -884,7 +888,9 @@ class Queue:
                         {
                             **{
                                 key: value
-                                for key, value in self.public(r, queue_positions=queue_positions).items()
+                                for key, value in self.public(
+                                    r, queue_positions=queue_positions
+                                ).items()
                                 if key not in {"device_set", "xcodebuild_args", "expires"}
                                 and value is not None
                             },
