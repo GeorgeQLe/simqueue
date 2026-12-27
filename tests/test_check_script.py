@@ -31,6 +31,6 @@ def test_check_script_keeps_both_uv_calls_on_scratch(tmp_path):
     assert (tmp_path / "calls").read_text().splitlines() == [f"sync:{cache}", f"build:{cache}"]
 
     env.pop("TMPDIR")
-    result = subprocess.run(["sh", "scripts/check.sh"], cwd=tmp_path, env=env)
+    result = subprocess.run(["sh", "scripts/check.sh"], check=False, cwd=tmp_path, env=env)
     assert result.returncode != 0
     assert len((tmp_path / "calls").read_text().splitlines()) == 2
