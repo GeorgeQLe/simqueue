@@ -13,7 +13,28 @@ from unittest.mock import Mock
 import pytest
 from mcp import Client, StdioServerParameters
 
-from simqueue.xctest import XCTestRuns, xcode_test
+from simqueue.backend import Attention
+from simqueue.core import CoordinatorBusy
+from simqueue.xctest import XCTestRuns, _wait_for_grant, xcode_test
+
+
+@pytest.mark.parametrize("state", ["queued", "creating"])
+def test_queued_poll_retries_only_coordinator_timeouts(monkeypatch, state):
+    sleep = Mock()
+    monkeypatch.setattr("simqueue.xctest.time.sleep", sleep)
+    queue = Mock()
+    token = object()
+    pending = {"state": state, "attention": None}
+    granted = {"state": "granted"}
+    queue.poll.side_effect = [CoordinatorBusy("busy"), CoordinatorBusy("busy"), granted]
+    assert _wait_for_grant(queue, token, pending) is granted
+    assert sleep.call_count == queue.poll.call_count == 3
+    for call in queue.poll.call_args_list:
+        assert call.args == (token,)
+        assert call.kwargs == {"renew": True}
+    queue.poll.side_effect = Attention("check state")
+    with pytest.raises(Attention, match="check state"):
+        _wait_for_grant(queue, token, pending)
 
 
 @pytest.mark.parametrize(
@@ -290,6 +311,10 @@ def test_managed_run_survives_mcp_disconnect(simulated_host):
     assert json.loads(cli.stdout)["cleanup"] == "verified"
 
     metrics = home / "metrics.jsonl"
+    if sys.platform != "darwin":
+        # The managed worker runs everywhere in this fixture, but the host logger is macOS-only.
+        assert not metrics.exists()
+        return
     deadline = time.monotonic() + 3
     rows = []
     while time.monotonic() < deadline:

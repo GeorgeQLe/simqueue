@@ -6,7 +6,7 @@ import uuid
 import pytest
 
 from simqueue.backend import Attention
-from simqueue.core import Queue
+from simqueue.core import CoordinatorBusy, Queue
 
 
 class Backend:
@@ -91,6 +91,45 @@ def setup(tmp_path):
 
 def acquire(q, **kwargs):
     return q.acquire("agent", "test", "phone", "ios", **kwargs)
+
+
+def test_lock_contention_is_retryable_with_the_same_lease(setup, monkeypatch):
+    q, _, _, _ = setup
+    first = acquire(q)
+    token = acquire(q)["lease_token"]
+    with q.locked(read_only=True), monkeypatch.context() as patch:
+        ticks = iter([0, 9])
+        patch.setattr("simqueue.core.time.monotonic", lambda: next(ticks))
+        with pytest.raises(CoordinatorBusy):
+            q.poll(token, renew=True)
+    q.release(first["lease_token"])
+    assert q.poll(token, renew=True)["state"] == "granted"
+
+
+def test_poll_lock_timeout_after_create_requires_attention(setup, monkeypatch):
+    q, backend, processes, _ = setup
+    with q.locked():
+        _, token = q.new_request("agent", "test", 900, "phone", "ios")
+    peer = Queue(q.root, backend, processes, clock=q.clock, max_devices=1)
+
+    with contextlib.ExitStack() as locks, monkeypatch.context() as patch:
+
+        def block_finalization(uid, runtime):
+            assert uid in backend.items
+            locks.enter_context(peer.locked(read_only=True))
+            ticks = iter([0, 9])
+            patch.setattr("simqueue.core.time.monotonic", lambda: next(ticks))
+
+        patch.setattr(backend, "validate_created", block_finalization)
+        with pytest.raises(Attention, match="Coordinator busy") as error:
+            q.poll(token, renew=True)
+        assert not isinstance(error.value, CoordinatorBusy)
+
+    assert len(backend.items) == 1
+    with q.locked(read_only=True):
+        request = q.request(token)
+        assert request["state"] == "creating"
+        assert q.state["devices"][request["device_id"]]["operation"]["kind"] == "create"
 
 
 def test_fifo_shared_last_holder_and_boot(setup):
@@ -365,7 +404,8 @@ def test_prune_retains_shared_history_until_all_holders_are_past_cutoff(setup):
     now[0] = joined["expires"] + 7 * 86400
     retained = q.status()
     assert {request["request_id"] for request in retained["requests"]} == {
-        first["request_id"], joined["request_id"]
+        first["request_id"],
+        joined["request_id"],
     }
     assert len(retained["devices"]) == 1
 

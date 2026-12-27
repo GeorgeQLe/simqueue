@@ -19,6 +19,10 @@ from .resource_log import observe
 ROUTINE_RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
 
 
+class CoordinatorBusy(Attention):
+    """The initial poll lock timed out before the queue could change."""
+
+
 class BootReadinessUncertain(Attention):
     """The bounded same-device recheck could not establish readiness."""
 
@@ -65,7 +69,7 @@ class Queue:
         self.state = None
 
     @contextlib.contextmanager
-    def locked(self, read_only=False, legacy_sweep=False):
+    def locked(self, read_only=False, legacy_sweep=False, *, poll_entry=False):
         if self.root.is_symlink():
             raise Attention("State directory must not be a symlink")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -85,7 +89,11 @@ class Queue:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= end:
-                        raise Attention("Coordinator busy; retry with the original lease token")
+                        if poll_entry:
+                            raise CoordinatorBusy(
+                                "Coordinator busy; retry with the original lease token"
+                            )
+                        raise Attention("Coordinator busy; inspect queue status before retrying")
                     time.sleep(0.05)
             path = self.root / "state.json"
             if path.is_symlink():
@@ -348,9 +356,7 @@ class Queue:
         held = r["state"] == "granted" and r["expires"] <= self.clock()
         if queue_positions is None:
             queued = self.queued_requests()
-            queue_position = next(
-                (i + 1 for i, q in enumerate(queued) if q["id"] == r["id"]), None
-            )
+            queue_position = next((i + 1 for i, q in enumerate(queued) if q["id"] == r["id"]), None)
         else:
             queue_position = queue_positions.get(r["id"])
         return {
@@ -653,7 +659,9 @@ class Queue:
             return {**self.public(r), "lease_token": token}
 
     def poll(self, token, renew=False):
-        with self.locked():
+        # Only entry is safe to retry. Later locks can follow native creation,
+        # with a live operation owner still recorded in the journal.
+        with self.locked(poll_entry=True):
             r = self.request(token)
             if renew and r["state"] in ("queued", "granted", "creating"):
                 r["expires"] = self.clock() + r["ttl"]
@@ -884,7 +892,9 @@ class Queue:
                         {
                             **{
                                 key: value
-                                for key, value in self.public(r, queue_positions=queue_positions).items()
+                                for key, value in self.public(
+                                    r, queue_positions=queue_positions
+                                ).items()
                                 if key not in {"device_set", "xcodebuild_args", "expires"}
                                 and value is not None
                             },

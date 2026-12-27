@@ -369,8 +369,9 @@ below with your checkout's installed entry point. Example server object:
 ```
 
 Do not change capacity while leases exist. Every process (including the sweeper) must
-use the same `--max-devices` setting. Default is two. An alternate state directory is
-for isolated acceptance tests, not normal agents.
+use the same `--max-devices` setting. The managed queue defaults to one device.
+An alternate state directory defaults to two devices and is for isolated
+acceptance tests, not normal agents.
 
 ## Readiness and recovery checks
 

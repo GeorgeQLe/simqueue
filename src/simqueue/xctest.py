@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 from .backend import Attention
-from .core import ROUTINE_RUNTIME, Queue, label
+from .core import ROUTINE_RUNTIME, CoordinatorBusy, Queue, label
 from .storage import atomic_json
 
 # The child cannot begin XCTest until its PID has been registered with the lease.
@@ -98,6 +98,20 @@ def xcode_test(queue, token, arguments):
         raise Attention("The leased simulator is no longer ready for testing")
     os.environ["SIMULATOR_DEVICE_SET_PATH"] = lease["device_set"]
     os.execv(wrapper, xcode_command(wrapper, lease, arguments))
+
+
+def _wait_for_grant(queue, token, lease):
+    while lease["state"] in {"queued", "creating"}:
+        if lease["attention"]:
+            raise Attention(lease["attention"])
+        time.sleep(3)
+        try:
+            lease = queue.poll(token, renew=True)
+        except CoordinatorBusy:
+            # A slow simulator cleanup can outlast a single lock attempt.
+            # Keep the original place in line. Other attention still stops the run.
+            continue
+    return lease
 
 
 class XCTestRuns:
@@ -342,11 +356,7 @@ class XCTestRuns:
                 run_id=run_id,
                 on_request=requested,
             )
-            while lease["state"] in {"queued", "creating"}:
-                if lease["attention"]:
-                    raise Attention(lease["attention"])
-                time.sleep(3)
-                lease = self.queue.poll(token, renew=True)
+            lease = _wait_for_grant(self.queue, token, lease)
             if lease["state"] != "granted" or not lease["device_set"]:
                 raise Attention("Could not acquire a simulator for XCTest")
 
